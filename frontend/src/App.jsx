@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import "./index.css";
 
-const API_BASE_URL = "http://localhost:8000";
+const API_BASE_URL = "https://multi-storey-parking-system.onrender.com";
 const TOKEN_KEY = "parking_access_token";
 const USER_KEY = "parking_user";
 
