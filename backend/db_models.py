@@ -1,5 +1,8 @@
+
 """SQLAlchemy 2.x models for the parking system PostgreSQL schema."""
+
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     CheckConstraint,
@@ -8,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     UniqueConstraint,
     text,
@@ -52,12 +56,15 @@ class Slot(Base):
 
     slot_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     floor_id: Mapped[int] = mapped_column(
-        ForeignKey("floors.floor_id", ondelete="CASCADE"), nullable=False
+        ForeignKey("floors.floor_id", ondelete="CASCADE"),
+        nullable=False,
     )
     slot_number: Mapped[int] = mapped_column(Integer, nullable=False)
     slot_type: Mapped[str] = mapped_column(String(3), nullable=False)
     status: Mapped[str] = mapped_column(
-        String(9), nullable=False, server_default=text("'AVAILABLE'")
+        String(9),
+        nullable=False,
+        server_default=text("'AVAILABLE'"),
     )
 
     floor: Mapped[Floor] = relationship(back_populates="slots")
@@ -77,7 +84,9 @@ class Vehicle(Base):
     license_plate: Mapped[str] = mapped_column(String(20), nullable=False)
     vehicle_type: Mapped[str] = mapped_column(String(3), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=False), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+        DateTime(timezone=False),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
     )
 
     parking_sessions: Mapped[list["ParkingSession"]] = relationship(
@@ -89,7 +98,8 @@ class ParkingSession(Base):
     __tablename__ = "parking_sessions"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('ACTIVE', 'COMPLETED')", name="ck_parking_sessions_status"
+            "status IN ('ACTIVE', 'COMPLETED')",
+            name="ck_parking_sessions_status",
         ),
         Index("idx_sessions_vehicle", "vehicle_id"),
         Index("idx_sessions_status", "status"),
@@ -97,25 +107,32 @@ class ParkingSession(Base):
 
     session_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     vehicle_id: Mapped[int] = mapped_column(
-        ForeignKey("vehicles.vehicle_id"), nullable=False
+        ForeignKey("vehicles.vehicle_id"),
+        nullable=False,
     )
     slot_id: Mapped[int] = mapped_column(
-        ForeignKey("slots.slot_id"), nullable=False
+        ForeignKey("slots.slot_id"),
+        nullable=False,
     )
     entry_time: Mapped[datetime] = mapped_column(
-        DateTime(timezone=False), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+        DateTime(timezone=False),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
     )
     exit_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     duration_hours: Mapped[float | None] = mapped_column(Float)
-    amount: Mapped[float | None] = mapped_column(Float)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     status: Mapped[str] = mapped_column(
-        String(9), nullable=False, server_default=text("'ACTIVE'")
+        String(9),
+        nullable=False,
+        server_default=text("'ACTIVE'"),
     )
 
     vehicle: Mapped[Vehicle] = relationship(back_populates="parking_sessions")
     slot: Mapped[Slot] = relationship(back_populates="parking_sessions")
     payment: Mapped["Payment | None"] = relationship(
-        back_populates="parking_session", uselist=False
+        back_populates="parking_session",
+        uselist=False,
     )
 
 
@@ -131,15 +148,20 @@ class Payment(Base):
 
     payment_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     session_id: Mapped[int] = mapped_column(
-        ForeignKey("parking_sessions.session_id"), nullable=False
+        ForeignKey("parking_sessions.session_id"),
+        nullable=False,
     )
-    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     payment_status: Mapped[str] = mapped_column(
-        String(7), nullable=False, server_default=text("'PAID'")
+        String(7),
+        nullable=False,
+        server_default=text("'PAID'"),
     )
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
 
-    parking_session: Mapped[ParkingSession] = relationship(back_populates="payment")
+    parking_session: Mapped[ParkingSession] = relationship(
+        back_populates="payment"
+    )
 
 
 class User(Base):
@@ -147,7 +169,6 @@ class User(Base):
     __table_args__ = (
         CheckConstraint("role IN ('ADMIN')", name="ck_users_role"),
         UniqueConstraint("username", name="uq_users_username"),
-        Index("idx_users_username", "username"),
     )
 
     user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -155,8 +176,12 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     password_salt: Mapped[str] = mapped_column(String(64), nullable=False)
     role: Mapped[str] = mapped_column(
-        String(5), nullable=False, server_default=text("'ADMIN'")
+        String(5),
+        nullable=False,
+        server_default=text("'ADMIN'"),
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=False), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+        DateTime(timezone=False),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
     )
