@@ -140,8 +140,6 @@ def get_current_user(
     return dict(user)
 
 
-@app.get("/")
-
 @app.get("/admin/database-backup", tags=["Administration"])
 def download_database_backup(
     current_user: dict = Depends(get_current_user)
@@ -195,6 +193,7 @@ def download_database_backup(
         )
 
 
+@app.get("/")
 def root():
 
     return {
