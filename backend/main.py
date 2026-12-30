@@ -43,6 +43,11 @@ from backend.repositories.parking_repository import (
     SQLiteParkingRepository
 )
 
+from backend.repositories.vehicle_repository import (
+    DuplicateVehicleError,
+    SQLiteVehicleRepository
+)
+
 from backend.cpp_engine import parking_engine
 
 
@@ -262,65 +267,25 @@ def create_vehicle(
     )
 ):
 
-    connection = get_connection()
+    repository = SQLiteVehicleRepository()
 
-    existing_vehicle = connection.execute(
-        """
-        SELECT
-            vehicle_id,
-            license_plate,
-            vehicle_type
-        FROM vehicles
-        WHERE license_plate = ?
-        """,
-        (vehicle.license_plate,)
-    ).fetchone()
+    try:
 
-    if existing_vehicle:
+        created_vehicle = repository.create_vehicle(
+            vehicle.license_plate,
+            vehicle.vehicle_type
+        )
 
-        connection.close()
+    except DuplicateVehicleError:
 
         raise HTTPException(
             status_code=409,
             detail="Vehicle with this license plate already exists."
         )
 
-    cursor = connection.execute(
-        """
-        INSERT INTO vehicles (
-            license_plate,
-            vehicle_type
-        )
-        VALUES (?, ?)
-        """,
-        (
-            vehicle.license_plate,
-            vehicle.vehicle_type
-        )
-    )
-
-    connection.commit()
-
-    vehicle_id = cursor.lastrowid
-
-    created_vehicle = connection.execute(
-        """
-        SELECT
-            vehicle_id,
-            license_plate,
-            vehicle_type,
-            created_at
-        FROM vehicles
-        WHERE vehicle_id = ?
-        """,
-        (vehicle_id,)
-    ).fetchone()
-
-    connection.close()
-
     return {
         "message": "Vehicle registered successfully.",
-        "vehicle": dict(created_vehicle)
+        "vehicle": created_vehicle
     }
 
 
@@ -331,25 +296,13 @@ def get_vehicles(
     )
 ):
 
-    connection = get_connection()
+    repository = SQLiteVehicleRepository()
 
-    rows = connection.execute(
-        """
-        SELECT
-            vehicle_id,
-            license_plate,
-            vehicle_type,
-            created_at
-        FROM vehicles
-        ORDER BY vehicle_id
-        """
-    ).fetchall()
-
-    connection.close()
+    rows = repository.list_vehicles()
 
     return {
         "total_vehicles": len(rows),
-        "vehicles": [dict(row) for row in rows]
+        "vehicles": rows
     }
 
 
