@@ -1,8 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import axios from "axios";
 import "./index.css";
 
-const API_BASE_URL = "https://multi-storey-parking-system.onrender.com";
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, "") ||
+  (import.meta.env.DEV
+    ? "http://127.0.0.1:8000"
+    : "https://multi-storey-parking-system.onrender.com");
+
 const TOKEN_KEY = "parking_access_token";
 const USER_KEY = "parking_user";
 
@@ -67,7 +79,13 @@ function App() {
   const [searchTerm, setSearchTerm] = useState("");
   const [vehicleFilter, setVehicleFilter] = useState("ALL");
 
-  const logout = () => {
+  const dashboardRequestRef = useRef(null);
+  const requestVersionRef = useRef(0);
+
+  const logout = useCallback(() => {
+    requestVersionRef.current += 1;
+    dashboardRequestRef.current = null;
+
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
 
@@ -81,16 +99,17 @@ function App() {
     setUsername("");
     setPassword("");
 
+    setLoading(false);
     setError("");
     setSuccess("");
     setReceipt(null);
-  };
+    setBackendStatus("Checking...");
+  }, []);
 
-  const handleUnauthorized = () => {
-    logout();
-    setError("Your session has expired. Please login again.");
-  };
-
+const handleUnauthorized = useCallback(() => {
+  logout();
+  setLoginError("Your session has expired. Please login again.");
+}, [logout]);
   const authenticatedRequest = async (request) => {
     try {
       return await request(getAuthHeaders());
@@ -127,14 +146,22 @@ function App() {
       const token = response.data.access_token;
       const user = response.data.user;
 
+      // Invalidate requests belonging to any previous session.
+      requestVersionRef.current += 1;
+      dashboardRequestRef.current = null;
+
       localStorage.setItem(TOKEN_KEY, token);
       localStorage.setItem(USER_KEY, JSON.stringify(user));
 
       setCurrentUser(user);
       setIsAuthenticated(true);
+      setLoading(true);
 
       setPassword("");
       setLoginError("");
+      setError("");
+      setSuccess("");
+      setReceipt(null);
     } catch (requestError) {
       if (requestError.response?.data?.detail) {
         setLoginError(requestError.response.data.detail);
@@ -148,64 +175,111 @@ function App() {
     }
   };
 
-  const fetchDashboardData = async () => {
-    setLoading(true);
-    setError("");
+  const fetchDashboardData = useCallback(
+    async ({ showLoading = true, clearError = true } = {}) => {
+      const existingRequest = dashboardRequestRef.current;
 
-    try {
-      const headers = getAuthHeaders();
+      if (existingRequest) {
+        // A manual refresh can upgrade an existing polling request.
+        if (showLoading) {
+          existingRequest.showLoading = true;
+          setLoading(true);
+        }
 
-      const [
-        healthResponse,
-        slotsResponse,
-        activeResponse,
-        historyResponse,
-      ] = await Promise.all([
-        axios.get(`${API_BASE_URL}/health`),
+        if (clearError) {
+          setError("");
+        }
 
-        axios.get(`${API_BASE_URL}/parking-slots`, {
-          headers,
-        }),
-
-        axios.get(`${API_BASE_URL}/active-parking`, {
-          headers,
-        }),
-
-        axios.get(`${API_BASE_URL}/parking-history`, {
-          headers,
-        }),
-      ]);
-
-      if (healthResponse.data.status === "healthy") {
-        setBackendStatus("Online");
-      } else {
-        setBackendStatus("Unavailable");
+        return existingRequest.promise;
       }
 
-      setSlots(slotsResponse.data.slots || []);
-      setActiveParking(activeResponse.data.vehicles || []);
-      setParkingHistory(historyResponse.data.history || []);
-    } catch (requestError) {
-      if (requestError.response?.status === 401) {
-        handleUnauthorized();
-        return;
+      const requestVersion = requestVersionRef.current;
+
+      if (showLoading) {
+        setLoading(true);
       }
 
-      setBackendStatus("Offline");
+      if (clearError) {
+        setError("");
+      }
 
-      setError(
-        "Unable to load parking data from the backend."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+      const requestEntry = {
+        promise: null,
+        showLoading,
+      };
+
+      const request = (async () => {
+        try {
+          const headers = getAuthHeaders();
+
+          const [
+            healthResponse,
+            slotsResponse,
+            activeResponse,
+            historyResponse,
+          ] = await Promise.all([
+            axios.get(`${API_BASE_URL}/health`),
+            axios.get(`${API_BASE_URL}/parking-slots`, { headers }),
+            axios.get(`${API_BASE_URL}/active-parking`, { headers }),
+            axios.get(`${API_BASE_URL}/parking-history`, { headers }),
+          ]);
+
+          // Ignore results from an earlier login session.
+          if (requestVersion !== requestVersionRef.current) {
+            return;
+          }
+
+          setBackendStatus(
+            healthResponse.data.status === "healthy"
+              ? "Online"
+              : "Unavailable"
+          );
+
+          setSlots(slotsResponse.data.slots || []);
+          setActiveParking(activeResponse.data.vehicles || []);
+          setParkingHistory(historyResponse.data.history || []);
+        } catch (requestError) {
+          if (requestVersion !== requestVersionRef.current) {
+            return;
+          }
+
+          if (requestError.response?.status === 401) {
+            handleUnauthorized();
+            return;
+          }
+
+          setBackendStatus("Offline");
+          setError("Unable to load parking data from the backend.");
+        } finally {
+          if (requestVersion === requestVersionRef.current) {
+            if (requestEntry.showLoading) {
+              setLoading(false);
+            }
+          }
+        }
+      })();
+
+      requestEntry.promise = request;
+      dashboardRequestRef.current = requestEntry;
+
+      try {
+        await request;
+      } finally {
+        // An older request must not clear a newer request's reference.
+        if (dashboardRequestRef.current === requestEntry) {
+          dashboardRequestRef.current = null;
+        }
+      }
+    },
+    [handleUnauthorized]
+  );
 
   useEffect(() => {
     if (!isAuthenticated) {
-      setLoading(false);
-      return;
+      return undefined;
     }
+
+    let cancelled = false;
 
     const verifySession = async () => {
       try {
@@ -216,6 +290,10 @@ function App() {
           }
         );
 
+        if (cancelled) {
+          return;
+        }
+
         const user = response.data.user;
 
         setCurrentUser(user);
@@ -224,34 +302,56 @@ function App() {
           USER_KEY,
           JSON.stringify(user)
         );
-
-        await fetchDashboardData();
       } catch (requestError) {
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(USER_KEY);
+        if (cancelled) {
+          return;
+        }
 
-        setIsAuthenticated(false);
-        setCurrentUser(null);
-        setLoading(false);
+        if (requestError.response?.status === 401) {
+          logout();
+          setBackendStatus("Offline");
+          setLoginError(
+            "Your session has expired. Please login again."
+          );
+        } else {
+          setBackendStatus("Offline");
+          setError(
+            "Unable to verify your session. Please check your connection."
+          );
+          setLoading(false);
+        }
+
+        return;
+      }
+
+      if (!cancelled) {
+        await fetchDashboardData();
       }
     };
 
     verifySession();
-  }, [isAuthenticated]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, fetchDashboardData, logout]);
 
   useEffect(() => {
     if (!isAuthenticated) {
-      return;
+      return undefined;
     }
 
     const interval = setInterval(() => {
-      fetchDashboardData();
+      fetchDashboardData({
+        showLoading: false,
+        clearError: false,
+      });
     }, 5000);
 
     return () => {
       clearInterval(interval);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, fetchDashboardData]);
 
   const handleVehicleEntry = async (event) => {
     event.preventDefault();
@@ -325,9 +425,7 @@ function App() {
       } else if (requestError.response?.data?.detail) {
         setError(requestError.response.data.detail);
       } else {
-        setError(
-          "Unable to park the vehicle."
-        );
+        setError("Unable to park the vehicle.");
       }
     } finally {
       setEntryLoading(false);
@@ -368,9 +466,7 @@ function App() {
 
       setReceipt(response.data.receipt);
 
-      setSuccess(
-        "Vehicle checked out successfully."
-      );
+      setSuccess("Vehicle checked out successfully.");
 
       setCheckoutPlate("");
 
@@ -379,9 +475,7 @@ function App() {
       if (requestError.response?.data?.detail) {
         setError(requestError.response.data.detail);
       } else {
-        setError(
-          "Unable to complete vehicle checkout."
-        );
+        setError("Unable to complete vehicle checkout.");
       }
     } finally {
       setCheckoutLoading(false);
@@ -394,8 +488,7 @@ function App() {
     (slot) => slot.status === "OCCUPIED"
   ).length;
 
-  const availableSlots =
-    totalSlots - occupiedSlots;
+  const availableSlots = totalSlots - occupiedSlots;
 
   const occupancyPercentage =
     totalSlots > 0
@@ -422,16 +515,12 @@ function App() {
   ).length;
 
   const filteredActiveParking = useMemo(() => {
-    const search = searchTerm
-      .trim()
-      .toUpperCase();
+    const search = searchTerm.trim().toUpperCase();
 
     return activeParking.filter((vehicle) => {
       const matchesSearch =
         !search ||
-        vehicle.license_plate
-          .toUpperCase()
-          .includes(search);
+        vehicle.license_plate.toUpperCase().includes(search);
 
       const matchesType =
         vehicleFilter === "ALL" ||
@@ -439,11 +528,7 @@ function App() {
 
       return matchesSearch && matchesType;
     });
-  }, [
-    activeParking,
-    searchTerm,
-    vehicleFilter,
-  ]);
+  }, [activeParking, searchTerm, vehicleFilter]);
 
   const slotsByFloor = {};
 
@@ -460,12 +545,17 @@ function App() {
       return "-";
     }
 
-    const normalized = value.includes("T")
-      ? value
-      : value.replace(" ", "T");
+    const normalized = String(value).trim().includes("T")
+      ? String(value).trim()
+      : String(value).trim().replace(" ", "T");
+
+    // Preserve an existing timezone. Treat timezone-free backend
+    // timestamps as UTC instead of relying on the browser's timezone.
+    const hasTimezone =
+      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
 
     const date = new Date(
-      `${normalized}Z`
+      hasTimezone ? normalized : `${normalized}Z`
     );
 
     if (Number.isNaN(date.getTime())) {
@@ -480,59 +570,38 @@ function App() {
       <div className="login-page">
         <div className="login-card">
           <div className="login-brand">
-            <div className="login-icon">
-              🅿️
-            </div>
-
+            <div className="login-icon">🅿️</div>
             <h1>Smart Parking</h1>
-
-            <p>
-              Parking Management System
-            </p>
+            <p>Parking Management System</p>
           </div>
 
-          <form
-            className="login-form"
-            onSubmit={handleLogin}
-          >
+          <form className="login-form" onSubmit={handleLogin}>
             <div className="form-group">
-              <label htmlFor="username">
-                Username
-              </label>
-
+              <label htmlFor="username">Username</label>
               <input
                 id="username"
                 type="text"
                 placeholder="Enter username"
                 value={username}
-                onChange={(event) =>
-                  setUsername(event.target.value)
-                }
+                onChange={(event) => setUsername(event.target.value)}
                 autoComplete="username"
               />
             </div>
 
             <div className="form-group">
-              <label htmlFor="password">
-                Password
-              </label>
-
+              <label htmlFor="password">Password</label>
               <input
                 id="password"
                 type="password"
                 placeholder="Enter password"
                 value={password}
-                onChange={(event) =>
-                  setPassword(event.target.value)
-                }
+                onChange={(event) => setPassword(event.target.value)}
                 autoComplete="current-password"
               />
             </div>
 
             {loginError && (
-              <div className="alert error">
-                {loginError}
-              </div>
+              <div className="alert error">{loginError}</div>
             )}
 
             <button
@@ -540,9 +609,7 @@ function App() {
               className="primary-button login-button"
               disabled={loginLoading}
             >
-              {loginLoading
-                ? "Signing in..."
-                : "Sign In"}
+              {loginLoading ? "Signing in..." : "Sign In"}
             </button>
           </form>
 
@@ -559,31 +626,19 @@ function App() {
     <div className="app">
       <header className="topbar">
         <div>
-          <h1>
-            Smart Parking System
-          </h1>
-
-          <p>
-            Real-time parking management dashboard
-          </p>
+          <h1>Smart Parking System</h1>
+          <p>Real-time parking management dashboard</p>
         </div>
 
         <div className="topbar-right">
           <div className="user-info">
             <span className="user-avatar">
-              {currentUser?.username
-                ?.charAt(0)
-                .toUpperCase()}
+              {currentUser?.username?.charAt(0).toUpperCase()}
             </span>
 
             <div>
-              <strong>
-                {currentUser?.username}
-              </strong>
-
-              <small>
-                {currentUser?.role}
-              </small>
+              <strong>{currentUser?.username}</strong>
+              <small>{currentUser?.role}</small>
             </div>
           </div>
 
@@ -595,101 +650,48 @@ function App() {
                   : "status-dot offline"
               }
             />
-
             {backendStatus}
           </div>
 
-          <button
-            className="logout-button"
-            onClick={logout}
-          >
+          <button className="logout-button" onClick={logout}>
             Logout
           </button>
         </div>
       </header>
 
       <main className="dashboard">
-        {error && (
-          <div className="alert error">
-            {error}
-          </div>
-        )}
-
-        {success && (
-          <div className="alert success">
-            {success}
-          </div>
-        )}
+        {error && <div className="alert error">{error}</div>}
+        {success && <div className="alert success">{success}</div>}
 
         <section className="analytics-grid">
           <div className="analytics-card">
-            <span className="analytics-label">
-              Overall Occupancy
-            </span>
-
-            <strong>
-              {occupancyPercentage}%
-            </strong>
-
-            <small>
-              {occupiedSlots} of {totalSlots} slots
-            </small>
+            <span className="analytics-label">Overall Occupancy</span>
+            <strong>{occupancyPercentage}%</strong>
+            <small>{occupiedSlots} of {totalSlots} slots</small>
           </div>
 
           <div className="analytics-card">
-            <span className="analytics-label">
-              Available Capacity
-            </span>
-
-            <strong>
-              {availableSlots}
-            </strong>
-
-            <small>
-              parking slots available
-            </small>
+            <span className="analytics-label">Available Capacity</span>
+            <strong>{availableSlots}</strong>
+            <small>parking slots available</small>
           </div>
 
           <div className="analytics-card">
-            <span className="analytics-label">
-              Active Vehicles
-            </span>
-
-            <strong>
-              {activeParking.length}
-            </strong>
-
-            <small>
-              {activeCars} cars · {activeEVs} EVs
-            </small>
+            <span className="analytics-label">Active Vehicles</span>
+            <strong>{activeParking.length}</strong>
+            <small>{activeCars} cars · {activeEVs} EVs</small>
           </div>
 
           <div className="analytics-card">
-            <span className="analytics-label">
-              Total Revenue
-            </span>
-
-            <strong>
-              ₹{totalRevenue.toFixed(2)}
-            </strong>
-
-            <small>
-              {parkingHistory.length} completed sessions
-            </small>
+            <span className="analytics-label">Total Revenue</span>
+            <strong>₹{totalRevenue.toFixed(2)}</strong>
+            <small>{parkingHistory.length} completed sessions</small>
           </div>
 
           <div className="analytics-card">
-            <span className="analytics-label">
-              Average Revenue
-            </span>
-
-            <strong>
-              ₹{averageRevenue.toFixed(2)}
-            </strong>
-
-            <small>
-              per completed session
-            </small>
+            <span className="analytics-label">Average Revenue</span>
+            <strong>₹{averageRevenue.toFixed(2)}</strong>
+            <small>per completed session</small>
           </div>
         </section>
 
@@ -698,58 +700,32 @@ function App() {
             <div className="panel-header">
               <div>
                 <h2>Vehicle Entry</h2>
-
-                <p>
-                  Register and park a vehicle
-                </p>
+                <p>Register and park a vehicle</p>
               </div>
-
-              <span className="panel-icon">
-                🚗
-              </span>
+              <span className="panel-icon">🚗</span>
             </div>
 
-            <form
-              className="parking-form"
-              onSubmit={handleVehicleEntry}
-            >
+            <form className="parking-form" onSubmit={handleVehicleEntry}>
               <div className="form-group">
-                <label>
-                  License Plate
-                </label>
-
+                <label>License Plate</label>
                 <input
                   type="text"
                   placeholder="TN01AB1234"
                   value={licensePlate}
                   onChange={(event) =>
-                    setLicensePlate(
-                      event.target.value.toUpperCase()
-                    )
+                    setLicensePlate(event.target.value.toUpperCase())
                   }
                 />
               </div>
 
               <div className="form-group">
-                <label>
-                  Vehicle Type
-                </label>
-
+                <label>Vehicle Type</label>
                 <select
                   value={vehicleType}
-                  onChange={(event) =>
-                    setVehicleType(
-                      event.target.value
-                    )
-                  }
+                  onChange={(event) => setVehicleType(event.target.value)}
                 >
-                  <option value="CAR">
-                    Regular Car
-                  </option>
-
-                  <option value="EV">
-                    Electric Vehicle
-                  </option>
+                  <option value="CAR">Regular Car</option>
+                  <option value="EV">Electric Vehicle</option>
                 </select>
               </div>
 
@@ -758,9 +734,7 @@ function App() {
                 className="primary-button"
                 disabled={entryLoading}
               >
-                {entryLoading
-                  ? "Parking..."
-                  : "Park Vehicle"}
+                {entryLoading ? "Parking..." : "Park Vehicle"}
               </button>
             </form>
           </div>
@@ -769,34 +743,20 @@ function App() {
             <div className="panel-header">
               <div>
                 <h2>Vehicle Checkout</h2>
-
-                <p>
-                  Complete parking and generate bill
-                </p>
+                <p>Complete parking and generate bill</p>
               </div>
-
-              <span className="panel-icon">
-                💳
-              </span>
+              <span className="panel-icon">💳</span>
             </div>
 
-            <form
-              className="parking-form"
-              onSubmit={handleCheckout}
-            >
+            <form className="parking-form" onSubmit={handleCheckout}>
               <div className="form-group">
-                <label>
-                  License Plate
-                </label>
-
+                <label>License Plate</label>
                 <input
                   type="text"
                   placeholder="TN01AB1234"
                   value={checkoutPlate}
                   onChange={(event) =>
-                    setCheckoutPlate(
-                      event.target.value.toUpperCase()
-                    )
+                    setCheckoutPlate(event.target.value.toUpperCase())
                   }
                 />
               </div>
@@ -806,9 +766,7 @@ function App() {
                 className="primary-button checkout-button"
                 disabled={checkoutLoading}
               >
-                {checkoutLoading
-                  ? "Processing..."
-                  : "Checkout Vehicle"}
+                {checkoutLoading ? "Processing..." : "Checkout Vehicle"}
               </button>
             </form>
           </div>
@@ -818,79 +776,53 @@ function App() {
           <section className="receipt-card">
             <div className="receipt-header">
               <div>
-                <h2>
-                  Parking Receipt
-                </h2>
-
-                <p>
-                  Payment completed
-                </p>
+                <h2>Parking Receipt</h2>
+                <p>Payment completed</p>
               </div>
-
-              <span className="paid-badge">
-                PAID
-              </span>
+              <span className="paid-badge">PAID</span>
             </div>
 
             <div className="receipt-grid">
               <div>
                 <span>License Plate</span>
-                <strong>
-                  {receipt.license_plate}
-                </strong>
+                <strong>{receipt.license_plate}</strong>
               </div>
 
               <div>
                 <span>Vehicle Type</span>
-                <strong>
-                  {receipt.vehicle_type}
-                </strong>
+                <strong>{receipt.vehicle_type}</strong>
               </div>
 
               <div>
                 <span>Floor</span>
-                <strong>
-                  {receipt.floor_id}
-                </strong>
+                <strong>{receipt.floor_id}</strong>
               </div>
 
               <div>
                 <span>Slot</span>
-                <strong>
-                  {receipt.slot_number}
-                </strong>
+                <strong>{receipt.slot_number}</strong>
               </div>
 
               <div>
                 <span>Duration</span>
-                <strong>
-                  {receipt.duration_hours} hours
-                </strong>
+                <strong>{receipt.duration_hours} hours</strong>
               </div>
 
               <div>
                 <span>Billable Hours</span>
-                <strong>
-                  {receipt.billable_hours}
-                </strong>
+                <strong>{receipt.billable_hours}</strong>
               </div>
 
               <div>
                 <span>Hourly Rate</span>
                 <strong>
-                  ₹{Number(
-                    receipt.hourly_rate
-                  ).toFixed(2)}
+                  ₹{Number(receipt.hourly_rate).toFixed(2)}
                 </strong>
               </div>
 
               <div className="receipt-total">
                 <span>Total Amount</span>
-                <strong>
-                  ₹{Number(
-                    receipt.amount
-                  ).toFixed(2)}
-                </strong>
+                <strong>₹{Number(receipt.amount).toFixed(2)}</strong>
               </div>
             </div>
           </section>
@@ -899,13 +831,8 @@ function App() {
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2>
-                Active Parking
-              </h2>
-
-              <p>
-                Vehicles currently inside the parking facility
-              </p>
+              <h2>Active Parking</h2>
+              <p>Vehicles currently inside the parking facility</p>
             </div>
 
             <div className="search-controls">
@@ -913,40 +840,24 @@ function App() {
                 type="text"
                 placeholder="Search plate..."
                 value={searchTerm}
-                onChange={(event) =>
-                  setSearchTerm(event.target.value)
-                }
+                onChange={(event) => setSearchTerm(event.target.value)}
               />
 
               <select
                 value={vehicleFilter}
-                onChange={(event) =>
-                  setVehicleFilter(event.target.value)
-                }
+                onChange={(event) => setVehicleFilter(event.target.value)}
               >
-                <option value="ALL">
-                  All
-                </option>
-
-                <option value="CAR">
-                  Cars
-                </option>
-
-                <option value="EV">
-                  EVs
-                </option>
+                <option value="ALL">All</option>
+                <option value="CAR">Cars</option>
+                <option value="EV">EVs</option>
               </select>
             </div>
           </div>
 
           {loading ? (
-            <div className="empty-state">
-              Loading parking data...
-            </div>
+            <div className="empty-state">Loading parking data...</div>
           ) : filteredActiveParking.length === 0 ? (
-            <div className="empty-state">
-              No active vehicles found.
-            </div>
+            <div className="empty-state">No active vehicles found.</div>
           ) : (
             <div className="table-wrapper">
               <table>
@@ -962,64 +873,45 @@ function App() {
                 </thead>
 
                 <tbody>
-                  {filteredActiveParking.map(
-                    (vehicle) => (
-                      <tr
-                        key={vehicle.session_id}
-                      >
-                        <td>
-                          <strong>
-                            {vehicle.license_plate}
-                          </strong>
-                        </td>
+                  {filteredActiveParking.map((vehicle) => (
+                    <tr key={vehicle.session_id}>
+                      <td>
+                        <strong>{vehicle.license_plate}</strong>
+                      </td>
 
-                        <td>
-                          <span
-                            className={
-                              vehicle.vehicle_type ===
-                              "EV"
-                                ? "vehicle-badge ev"
-                                : "vehicle-badge car"
-                            }
-                          >
-                            {vehicle.vehicle_type}
-                          </span>
-                        </td>
+                      <td>
+                        <span
+                          className={
+                            vehicle.vehicle_type === "EV"
+                              ? "vehicle-badge ev"
+                              : "vehicle-badge car"
+                          }
+                        >
+                          {vehicle.vehicle_type}
+                        </span>
+                      </td>
 
-                        <td>
-                          {vehicle.floor_id}
-                        </td>
+                      <td>{vehicle.floor_id}</td>
+                      <td>{vehicle.slot_number}</td>
+                      <td>{formatDateTime(vehicle.entry_time)}</td>
 
-                        <td>
-                          {vehicle.slot_number}
-                        </td>
+                      <td>
+                        <button
+                          className="small-button"
+                          onClick={() => {
+                            setCheckoutPlate(vehicle.license_plate);
 
-                        <td>
-                          {formatDateTime(
-                            vehicle.entry_time
-                          )}
-                        </td>
-
-                        <td>
-                          <button
-                            className="small-button"
-                            onClick={() => {
-                              setCheckoutPlate(
-                                vehicle.license_plate
-                              );
-
-                              window.scrollTo({
-                                top: 0,
-                                behavior: "smooth",
-                              });
-                            }}
-                          >
-                            Checkout
-                          </button>
-                        </td>
-                      </tr>
-                    )
-                  )}
+                            window.scrollTo({
+                              top: 0,
+                              behavior: "smooth",
+                            });
+                          }}
+                        >
+                          Checkout
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -1029,75 +921,47 @@ function App() {
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2>
-                Parking Floors
-              </h2>
-
-              <p>
-                Live parking slot availability
-              </p>
+              <h2>Parking Floors</h2>
+              <p>Live parking slot availability</p>
             </div>
           </div>
 
           {Object.keys(slotsByFloor).length === 0 ? (
-            <div className="empty-state">
-              No parking slots available.
-            </div>
+            <div className="empty-state">No parking slots available.</div>
           ) : (
             <div className="floors-container">
-              {Object.entries(slotsByFloor).map(
-                ([floorId, floorSlots]) => (
-                  <div
-                    className="floor-card"
-                    key={floorId}
-                  >
-                    <div className="floor-header">
-                      <h3>
-                        Floor {floorId}
-                      </h3>
-
-                      <span>
-                        {
-                          floorSlots.filter(
-                            (slot) =>
-                              slot.status ===
-                              "AVAILABLE"
-                          ).length
-                        }{" "}
-                        available
-                      </span>
-                    </div>
-
-                    <div className="slot-grid">
-                      {floorSlots.map(
-                        (slot) => (
-                          <div
-                            className={`slot ${
-                              slot.status ===
-                              "OCCUPIED"
-                                ? "occupied"
-                                : "available"
-                            }`}
-                            key={slot.slot_id}
-                          >
-                            <strong>
-                              {slot.slot_number}
-                            </strong>
-
-                            <span>
-                              {slot.slot_type}
-                            </span>
-
-                            <small>
-                              {slot.status}
-                            </small>
-                          </div>
-                        )
-                      )}
-                    </div>
+              {Object.entries(slotsByFloor).map(([floorId, floorSlots]) => (
+                <div className="floor-card" key={floorId}>
+                  <div className="floor-header">
+                    <h3>Floor {floorId}</h3>
+                    <span>
+                      {
+                        floorSlots.filter(
+                          (slot) => slot.status === "AVAILABLE"
+                        ).length
+                      }{" "}
+                      available
+                    </span>
                   </div>
-                )
-              )}
+
+                  <div className="slot-grid">
+                    {floorSlots.map((slot) => (
+                      <div
+                        className={`slot ${
+                          slot.status === "OCCUPIED"
+                            ? "occupied"
+                            : "available"
+                        }`}
+                        key={slot.slot_id}
+                      >
+                        <strong>{slot.slot_number}</strong>
+                        <span>{slot.slot_type}</span>
+                        <small>{slot.status}</small>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </section>
@@ -1105,13 +969,8 @@ function App() {
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2>
-                Parking History
-              </h2>
-
-              <p>
-                Completed parking transactions
-              </p>
+              <h2>Parking History</h2>
+              <p>Completed parking transactions</p>
             </div>
           </div>
 
@@ -1135,55 +994,33 @@ function App() {
                 </thead>
 
                 <tbody>
-                  {parkingHistory.map(
-                    (record) => (
-                      <tr
-                        key={
-                          record.session_id
-                        }
-                      >
-                        <td>
-                          <strong>
-                            {record.license_plate}
-                          </strong>
-                        </td>
+                  {parkingHistory.map((record) => (
+                    <tr key={record.session_id}>
+                      <td>
+                        <strong>{record.license_plate}</strong>
+                      </td>
 
-                        <td>
-                          {record.vehicle_type}
-                        </td>
+                      <td>{record.vehicle_type}</td>
+                      <td>{record.floor_id}</td>
+                      <td>{record.slot_number}</td>
 
-                        <td>
-                          {record.floor_id}
-                        </td>
+                      <td>
+                        {record.duration_hours
+                          ? `${Number(record.duration_hours).toFixed(2)} hrs`
+                          : "-"}
+                      </td>
 
-                        <td>
-                          {record.slot_number}
-                        </td>
+                      <td>
+                        ₹{Number(record.amount || 0).toFixed(2)}
+                      </td>
 
-                        <td>
-                          {record.duration_hours
-                            ? `${Number(
-                                record.duration_hours
-                              ).toFixed(2)} hrs`
-                            : "-"}
-                        </td>
-
-                        <td>
-                          ₹
-                          {Number(
-                            record.amount || 0
-                          ).toFixed(2)}
-                        </td>
-
-                        <td>
-                          <span className="paid-badge">
-                            {record.payment_status ||
-                              "PAID"}
-                          </span>
-                        </td>
-                      </tr>
-                    )
-                  )}
+                      <td>
+                        <span className="paid-badge">
+                          {record.payment_status || "PAID"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -1192,13 +1029,8 @@ function App() {
       </main>
 
       <footer className="footer">
-        <span>
-          Smart Parking System
-        </span>
-
-        <span>
-          C++ Engine · FastAPI · SQLite · React
-        </span>
+        <span>Smart Parking System</span>
+        <span>C++ Engine · FastAPI · SQLite · React</span>
       </footer>
     </div>
   );
