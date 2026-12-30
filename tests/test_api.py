@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from backend.main import app
 from backend.database import (
     DATABASE_DIR,
-    get_connection,
     initialize_database,
     seed_admin_user,
     seed_parking_data,
@@ -424,3 +423,45 @@ def test_checkout_nonexistent_vehicle(client, auth_headers):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Vehicle is not currently parked."
+
+
+def test_list_vehicles_endpoint(client, auth_headers):
+    license_plate = generate_license_plate()
+
+    registration_response = client.post(
+        "/vehicles",
+        headers=auth_headers,
+        json={
+            "license_plate": license_plate,
+            "vehicle_type": "EV",
+        },
+    )
+
+    assert registration_response.status_code == 200
+
+    response = client.get(
+        "/vehicles",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total_vehicles"] >= 1
+    assert isinstance(data["vehicles"], list)
+
+    matching_vehicles = [
+        vehicle
+        for vehicle in data["vehicles"]
+        if vehicle["license_plate"] == license_plate
+    ]
+
+    assert len(matching_vehicles) == 1
+    assert matching_vehicles[0]["vehicle_type"] == "EV"
+
+
+def test_list_vehicles_requires_authentication(client):
+    response = client.get("/vehicles")
+
+    assert response.status_code == 401
