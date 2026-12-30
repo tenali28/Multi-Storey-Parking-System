@@ -39,6 +39,10 @@ from backend.models import (
     VehicleCreate
 )
 
+from backend.repositories.parking_repository import (
+    SQLiteParkingRepository
+)
+
 from backend.cpp_engine import parking_engine
 
 
@@ -240,26 +244,13 @@ def get_parking_slots(
     )
 ):
 
-    connection = get_connection()
+    repository = SQLiteParkingRepository()
 
-    rows = connection.execute(
-        """
-        SELECT
-            slot_id,
-            floor_id,
-            slot_number,
-            slot_type,
-            status
-        FROM slots
-        ORDER BY floor_id, slot_id
-        """
-    ).fetchall()
-
-    connection.close()
+    rows = repository.list_parking_slots()
 
     return {
         "total_slots": len(rows),
-        "slots": [dict(row) for row in rows]
+        "slots": rows
     }
 
 
