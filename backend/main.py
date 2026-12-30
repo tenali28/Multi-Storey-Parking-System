@@ -1,6 +1,11 @@
 import os
+import sqlite3
+import tempfile
 
+from pathlib import Path
 from contextlib import asynccontextmanager
+from starlette.background import BackgroundTask
+from fastapi.responses import FileResponse
 from math import ceil
 
 from dotenv import load_dotenv
@@ -29,7 +34,8 @@ from backend.database import (
     get_connection,
     initialize_database,
     seed_admin_user,
-    seed_parking_data
+    seed_parking_data,
+    DATABASE_PATH
 )
 
 from backend.models import (
@@ -135,6 +141,60 @@ def get_current_user(
 
 
 @app.get("/")
+
+@app.get("/admin/database-backup", tags=["Administration"])
+def download_database_backup(
+    current_user: dict = Depends(get_current_user)
+):
+    """Download a consistent SQLite backup. Admin authentication is required."""
+    if current_user.get("role") != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access is required."
+        )
+
+    if not DATABASE_PATH.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The application database is not available."
+        )
+
+    temporary_file = tempfile.NamedTemporaryFile(
+        prefix="parking-database-backup-",
+        suffix=".sqlite3",
+        delete=False
+    )
+    backup_path = Path(temporary_file.name)
+    temporary_file.close()
+
+    try:
+        with sqlite3.connect(DATABASE_PATH, timeout=30) as source:
+            with sqlite3.connect(backup_path) as destination:
+                source.backup(destination)
+                integrity = destination.execute(
+                    "PRAGMA integrity_check"
+                ).fetchone()
+
+        if not integrity or integrity[0] != "ok":
+            raise RuntimeError("Database backup integrity check failed.")
+
+        return FileResponse(
+            path=backup_path,
+            media_type="application/vnd.sqlite3",
+            filename="parking-database-backup.sqlite3",
+            background=BackgroundTask(
+                lambda: backup_path.unlink(missing_ok=True)
+            )
+        )
+
+    except Exception:
+        backup_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to create a valid database backup."
+        )
+
+
 def root():
 
     return {
