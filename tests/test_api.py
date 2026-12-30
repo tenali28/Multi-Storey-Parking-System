@@ -454,7 +454,8 @@ def test_database_backup_downloads_valid_sqlite_file(client, auth_headers):
     try:
         backup_path.write_bytes(response.content)
 
-        with sqlite3.connect(backup_path) as backup:
+        backup = sqlite3.connect(backup_path)
+        try:
             integrity = backup.execute(
                 "PRAGMA integrity_check"
             ).fetchone()
@@ -464,6 +465,8 @@ def test_database_backup_downloads_valid_sqlite_file(client, auth_headers):
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
+        finally:
+            backup.close()
 
         assert integrity == ("ok",)
         assert {
