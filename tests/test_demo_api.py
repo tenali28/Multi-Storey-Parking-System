@@ -2,7 +2,6 @@ import uuid
 
 import pytest
 
-from backend.demo import DEMO_DATABASE_PATH
 import backend.demo as demo_module
 
 
