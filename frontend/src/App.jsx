@@ -38,6 +38,7 @@ function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(
     Boolean(getStoredToken())
   );
+  const [isDemoMode, setIsDemoMode] = useState(false);
 
   const [currentUser, setCurrentUser] = useState(() => {
     const storedUser = localStorage.getItem(USER_KEY);
@@ -90,6 +91,7 @@ function App() {
     localStorage.removeItem(USER_KEY);
 
     setIsAuthenticated(false);
+    setIsDemoMode(false);
     setCurrentUser(null);
 
     setSlots([]);
@@ -120,6 +122,20 @@ const handleUnauthorized = useCallback(() => {
 
       throw requestError;
     }
+  };
+
+  const startDemo = () => {
+    requestVersionRef.current += 1;
+    dashboardRequestRef.current = null;
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    setIsDemoMode(true);
+    setCurrentUser({ username: "Demo Visitor", role: "DEMO" });
+    setIsAuthenticated(true);
+    setLoading(true);
+    setError("");
+    setSuccess("Welcome! You are exploring an isolated demo environment.");
+    setReceipt(null);
   };
 
   const handleLogin = async (event) => {
@@ -153,6 +169,7 @@ const handleUnauthorized = useCallback(() => {
       localStorage.setItem(TOKEN_KEY, token);
       localStorage.setItem(USER_KEY, JSON.stringify(user));
 
+      setIsDemoMode(false);
       setCurrentUser(user);
       setIsAuthenticated(true);
       setLoading(true);
@@ -210,34 +227,39 @@ const handleUnauthorized = useCallback(() => {
 
       const request = (async () => {
         try {
-          const headers = getAuthHeaders();
+          let slotsData;
+          let activeData;
+          let historyData;
 
-          const [
-            healthResponse,
-            slotsResponse,
-            activeResponse,
-            historyResponse,
-          ] = await Promise.all([
-            axios.get(`${API_BASE_URL}/health`),
-            axios.get(`${API_BASE_URL}/parking-slots`, { headers }),
-            axios.get(`${API_BASE_URL}/active-parking`, { headers }),
-            axios.get(`${API_BASE_URL}/parking-history`, { headers }),
-          ]);
-
-          // Ignore results from an earlier login session.
-          if (requestVersion !== requestVersionRef.current) {
-            return;
+          if (isDemoMode) {
+            const response = await axios.get(`${API_BASE_URL}/demo/dashboard`);
+            slotsData = response.data.slots || [];
+            activeData = response.data.vehicles || [];
+            historyData = response.data.history || [];
+          } else {
+            const headers = getAuthHeaders();
+            const [healthResponse, slotsResponse, activeResponse, historyResponse] =
+              await Promise.all([
+                axios.get(`${API_BASE_URL}/health`),
+                axios.get(`${API_BASE_URL}/parking-slots`, { headers }),
+                axios.get(`${API_BASE_URL}/active-parking`, { headers }),
+                axios.get(`${API_BASE_URL}/parking-history`, { headers }),
+              ]);
+            setBackendStatus(
+              healthResponse.data.status === "healthy" ? "Online" : "Unavailable"
+            );
+            slotsData = slotsResponse.data.slots || [];
+            activeData = activeResponse.data.vehicles || [];
+            historyData = historyResponse.data.history || [];
           }
 
-          setBackendStatus(
-            healthResponse.data.status === "healthy"
-              ? "Online"
-              : "Unavailable"
-          );
+          // Ignore results from an earlier login or demo session.
+          if (requestVersion !== requestVersionRef.current) return;
 
-          setSlots(slotsResponse.data.slots || []);
-          setActiveParking(activeResponse.data.vehicles || []);
-          setParkingHistory(historyResponse.data.history || []);
+          if (isDemoMode) setBackendStatus("Online");
+          setSlots(slotsData);
+          setActiveParking(activeData);
+          setParkingHistory(historyData);
         } catch (requestError) {
           if (requestVersion !== requestVersionRef.current) {
             return;
@@ -271,12 +293,20 @@ const handleUnauthorized = useCallback(() => {
         }
       }
     },
-    [handleUnauthorized]
+    [handleUnauthorized, isDemoMode]
   );
 
   useEffect(() => {
     if (!isAuthenticated) {
       return undefined;
+    }
+
+    if (isDemoMode) {
+      const timeout = window.setTimeout(() => {
+        fetchDashboardData();
+      }, 0);
+
+      return () => window.clearTimeout(timeout);
     }
 
     let cancelled = false;
@@ -334,7 +364,7 @@ const handleUnauthorized = useCallback(() => {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, fetchDashboardData, logout]);
+  }, [isAuthenticated, isDemoMode, fetchDashboardData, logout]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -373,38 +403,29 @@ const handleUnauthorized = useCallback(() => {
     try {
       let vehicleAlreadyExists = false;
 
-      try {
-        await authenticatedRequest((headers) =>
-          axios.post(
-            `${API_BASE_URL}/vehicles`,
-            {
+      if (isDemoMode) {
+        await axios.post(`${API_BASE_URL}/demo/parking`, {
+          license_plate: normalizedPlate,
+          vehicle_type: vehicleType,
+        });
+      } else {
+        try {
+          await authenticatedRequest((headers) =>
+            axios.post(`${API_BASE_URL}/vehicles`, {
               license_plate: normalizedPlate,
               vehicle_type: vehicleType,
-            },
-            {
-              headers,
-            }
-          )
-        );
-      } catch (requestError) {
-        if (requestError.response?.status === 409) {
-          vehicleAlreadyExists = true;
-        } else {
-          throw requestError;
+            }, { headers })
+          );
+        } catch (requestError) {
+          if (requestError.response?.status === 409) vehicleAlreadyExists = true;
+          else throw requestError;
         }
-      }
-
-      await authenticatedRequest((headers) =>
-        axios.post(
-          `${API_BASE_URL}/parking`,
-          {
+        await authenticatedRequest((headers) =>
+          axios.post(`${API_BASE_URL}/parking`, {
             license_plate: normalizedPlate,
-          },
-          {
-            headers,
-          }
-        )
-      );
+          }, { headers })
+        );
+      }
 
       setSuccess(
         vehicleAlreadyExists
@@ -451,18 +472,15 @@ const handleUnauthorized = useCallback(() => {
     }
 
     try {
-      const response = await authenticatedRequest(
-        (headers) =>
-          axios.post(
-            `${API_BASE_URL}/checkout`,
-            {
+      const response = isDemoMode
+        ? await axios.post(`${API_BASE_URL}/demo/checkout`, {
+            license_plate: normalizedPlate,
+          })
+        : await authenticatedRequest((headers) =>
+            axios.post(`${API_BASE_URL}/checkout`, {
               license_plate: normalizedPlate,
-            },
-            {
-              headers,
-            }
-          )
-      );
+            }, { headers })
+          );
 
       setReceipt(response.data.receipt);
 
@@ -575,6 +593,11 @@ const handleUnauthorized = useCallback(() => {
             <p>Parking Management System</p>
           </div>
 
+          <button type="button" className="primary-button demo-entry-button" onClick={startDemo}>
+            Explore Live Demo <span aria-hidden="true">→</span>
+          </button>
+          <p className="demo-entry-note">No account or password required · Uses isolated sample data</p>
+          <div className="login-divider"><span>OR ADMINISTRATOR ACCESS</span></div>
           <form className="login-form" onSubmit={handleLogin}>
             <div className="form-group">
               <label htmlFor="username">Username</label>
@@ -638,7 +661,7 @@ const handleUnauthorized = useCallback(() => {
 
             <div>
               <strong>{currentUser?.username}</strong>
-              <small>{currentUser?.role}</small>
+              <small>{isDemoMode ? "DEMO VISITOR" : currentUser?.role}</small>
             </div>
           </div>
 
@@ -653,8 +676,9 @@ const handleUnauthorized = useCallback(() => {
             {backendStatus}
           </div>
 
+          {isDemoMode && <span className="demo-mode-label">DEMO MODE · SAMPLE DATA ONLY</span>}
           <button className="logout-button" onClick={logout}>
-            Logout
+            {isDemoMode ? "Exit Demo" : "Logout"}
           </button>
         </div>
       </header>

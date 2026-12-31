@@ -72,13 +72,30 @@ Vehicle
 
 ## 🌐 Live Demo & Deployment
 
-The Smart Parking System is deployed and accessible online.
+The public application opens on a welcome screen with two separate ways to enter:
 
-🚀 **Live Application:** [Smart Parking System](https://multi-storey-parking-system-1.onrender.com)
+| Access | Link | What it provides |
+|---|---|---|
+| 🚀 **Live Demo** | [Explore the Smart Parking Demo](https://multi-storey-parking-system-1.onrender.com) | Anonymous access to an interactive sample parking environment. No account or password required. |
+| 🔐 **Admin Login** | [Open Administrator Sign-In](https://multi-storey-parking-system-1.onrender.com) | Separate protected administrator sign-in. Requires administrator credentials. |
+| 📘 **API Documentation** | [FastAPI Swagger UI](https://multi-storey-parking-system.onrender.com/docs) | Interactive API reference. |
 
-📘 **Backend API Documentation:** [FastAPI Swagger UI](https://multi-storey-parking-system.onrender.com/docs)
+### What recruiters can explore
 
-### Deployment Architecture
+- 3 parking floors with 15 sample slots.
+- Regular car and electric vehicle registration.
+- Automatic compatible-slot allocation.
+- Live occupancy and active-parking status.
+- Vehicle checkout and fee calculation through the C++ engine.
+- Parking receipts and completed parking history.
+
+### Demo data isolation
+
+Public demo operations use a separate SQLite database from administrator parking records. Demo visitors can register, park, and check out sample vehicles without modifying the administrator's parking data. Demo records are disposable and may reset when the hosting service restarts or redeploys.
+
+The administrator dashboard continues to use the existing authenticated API endpoints. Administrator credentials are not published in this repository.
+
+### Deployment architecture
 
 The application is deployed using **Render**, with the frontend and backend hosted as separate services.
 
@@ -86,18 +103,8 @@ The application is deployed using **Render**, with the frontend and backend host
 |---|---|
 | React Frontend | Render Static Site |
 | FastAPI Backend | Render Web Service |
-| Database | SQLite |
+| Administrator Database | SQLite |
+| Public Demo Database | Separate SQLite database |
 | C++ Fee Calculation Engine | Integrated with FastAPI Backend |
 
-### Live Application Features Tested
-
-- Admin authentication and login
-- Real-time parking dashboard
-- Multi-floor parking slot visualization
-- Vehicle registration and parking
-- Automatic parking-slot allocation
-- Vehicle checkout and fee calculation
-- Parking receipt generation
-- Parking transaction history
-
-**Note:** The application uses Render's free hosting tier. The backend may take some time to start after periods of inactivity.
+**Hosting note:** The application uses Render's free hosting tier. The backend may take some time to start after periods of inactivity.
