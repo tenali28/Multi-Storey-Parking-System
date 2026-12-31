@@ -49,6 +49,7 @@ from backend.repositories.vehicle_repository import (
 )
 
 from backend.cpp_engine import parking_engine
+from backend.demo import router as demo_router
 
 
 load_dotenv()
@@ -686,3 +687,7 @@ def get_parking_history(
         "total_completed_sessions": len(rows),
         "history": [dict(row) for row in rows]
     }
+
+
+# Public recruiter demo uses its own isolated SQLite database.
+app.include_router(demo_router)
