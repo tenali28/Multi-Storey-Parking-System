@@ -23,13 +23,22 @@ class SQLiteParkingRepository:
             rows = connection.execute(
                 """
                 SELECT
-                    slot_id,
-                    floor_id,
-                    slot_number,
-                    slot_type,
-                    status
+                    slots.slot_id,
+                    slots.floor_id,
+                    slots.slot_number,
+                    slots.slot_type,
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM parking_sessions
+                            WHERE parking_sessions.slot_id = slots.slot_id
+                              AND parking_sessions.status = 'ACTIVE'
+                        )
+                        THEN 'OCCUPIED'
+                        ELSE slots.status
+                    END AS status
                 FROM slots
-                ORDER BY floor_id, slot_id
+                ORDER BY slots.floor_id, slots.slot_id
                 """
             ).fetchall()
 
