@@ -5,14 +5,13 @@ It can be reset independently and contains disposable sample records only.
 """
 import os
 import sqlite3
-from datetime import datetime, timezone
 from math import ceil
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
 from backend.cpp_engine import parking_engine
-from backend.models import ParkingRequest, VehicleCreate, CheckoutRequest
+from backend.models import VehicleCreate, CheckoutRequest
 
 
 router = APIRouter(prefix="/demo", tags=["Public Demo"])
