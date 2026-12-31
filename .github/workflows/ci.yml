@@ -35,6 +35,8 @@ jobs:
             -o cpp-engine/build/libparking_engine.so
 
       - name: Run backend test suite
+        env:
+          PYTHONPATH: .
         run: pytest -q
 
   frontend:
