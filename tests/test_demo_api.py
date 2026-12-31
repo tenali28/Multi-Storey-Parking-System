@@ -1,8 +1,33 @@
 import uuid
 
 import pytest
+from fastapi.testclient import TestClient
 
+from backend.main import app
+import backend.database as database
 import backend.demo as demo_module
+
+
+TEST_DATABASE_PATH = database.DATABASE_DIR / "test_demo_admin.db"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def setup_admin_test_database():
+    original_database_path = database.DATABASE_PATH
+    database.DATABASE_PATH = TEST_DATABASE_PATH
+
+    if TEST_DATABASE_PATH.exists():
+        TEST_DATABASE_PATH.unlink()
+
+    try:
+        database.initialize_database()
+        database.seed_parking_data()
+        database.seed_admin_user()
+        yield
+    finally:
+        if TEST_DATABASE_PATH.exists():
+            TEST_DATABASE_PATH.unlink()
+        database.DATABASE_PATH = original_database_path
 
 
 @pytest.fixture(autouse=True)
@@ -14,6 +39,24 @@ def isolated_demo_database(tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture
+def client():
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def auth_headers(client):
+    response = client.post(
+        "/auth/login",
+        json={"username": "admin", "password": "admin123"},
+    )
+    assert response.status_code == 200
+    return {
+        "Authorization": f"Bearer {response.json()['access_token']}",
+    }
+
+
 def test_public_demo_dashboard_requires_no_login(client):
     response = client.get("/demo/dashboard")
 
@@ -22,7 +65,10 @@ def test_public_demo_dashboard_requires_no_login(client):
     assert data["total_slots"] == 15
     assert len(data["slots"]) == 15
     assert len(data["vehicles"]) == 2
-    assert all(slot["status"] in {"AVAILABLE", "OCCUPIED"} for slot in data["slots"])
+    assert all(
+        slot["status"] in {"AVAILABLE", "OCCUPIED"}
+        for slot in data["slots"]
+    )
 
 
 def test_demo_parking_and_checkout_do_not_require_admin_auth(client, auth_headers):
@@ -35,10 +81,7 @@ def test_demo_parking_and_checkout_do_not_require_admin_auth(client, auth_header
 
     parked = client.post(
         "/demo/parking",
-        json={
-            "license_plate": plate,
-            "vehicle_type": "CAR",
-        },
+        json={"license_plate": plate, "vehicle_type": "CAR"},
     )
     assert parked.status_code == 200
     assert parked.json()["parking_session"]["license_plate"] == plate
