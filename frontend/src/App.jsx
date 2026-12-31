@@ -302,8 +302,11 @@ const handleUnauthorized = useCallback(() => {
     }
 
     if (isDemoMode) {
-      fetchDashboardData();
-      return undefined;
+      const timeout = window.setTimeout(() => {
+        fetchDashboardData();
+      }, 0);
+
+      return () => window.clearTimeout(timeout);
     }
 
     let cancelled = false;
