@@ -29,6 +29,12 @@ def repository_database(tmp_path):
             status TEXT NOT NULL
         );
 
+        CREATE TABLE parking_sessions (
+            session_id INTEGER PRIMARY KEY,
+            slot_id INTEGER NOT NULL,
+            status TEXT NOT NULL
+        );
+
         INSERT INTO floors (floor_id, floor_number)
         VALUES (1, 1), (2, 2);
 
@@ -98,6 +104,12 @@ def test_list_parking_slots_returns_empty_list_when_no_slots_exist(
             slot_type TEXT NOT NULL,
             status TEXT NOT NULL
         );
+
+        CREATE TABLE parking_sessions (
+            session_id INTEGER PRIMARY KEY,
+            slot_id INTEGER NOT NULL,
+            status TEXT NOT NULL
+        );
         """
     )
     connection.commit()
@@ -139,3 +151,26 @@ def test_list_parking_slots_closes_connection(repository_database):
 
     assert len(connections) == 1
     assert connections[0].closed is True
+
+
+def test_list_parking_slots_reports_active_session_as_occupied(
+    repository_database,
+):
+    connection = sqlite3.connect(repository_database)
+    connection.execute(
+        """
+        INSERT INTO parking_sessions (session_id, slot_id, status)
+        VALUES (1, 2, 'ACTIVE')
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    repository = SQLiteParkingRepository(
+        create_connection_factory(repository_database)
+    )
+
+    slots = repository.list_parking_slots()
+    slot = next(item for item in slots if item["slot_id"] == 2)
+
+    assert slot["status"] == "OCCUPIED"

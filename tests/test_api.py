@@ -465,3 +465,61 @@ def test_list_vehicles_requires_authentication(client):
     response = client.get("/vehicles")
 
     assert response.status_code == 401
+
+def test_active_session_keeps_slot_effectively_occupied_and_blocks_reparking(
+    client,
+    auth_headers,
+):
+    license_plate = generate_license_plate()
+
+    registration_response = client.post(
+        "/vehicles",
+        headers=auth_headers,
+        json={
+            "license_plate": license_plate,
+            "vehicle_type": "CAR",
+        },
+    )
+    assert registration_response.status_code == 200
+
+    parking_response = client.post(
+        "/parking",
+        headers=auth_headers,
+        json={"license_plate": license_plate},
+    )
+    assert parking_response.status_code == 200
+
+    slot_id = parking_response.json()["parking_session"]["slot_id"]
+
+    import backend.database as database
+
+    connection = database.get_connection()
+    try:
+        connection.execute(
+            "UPDATE slots SET status = 'AVAILABLE' WHERE slot_id = ?",
+            (slot_id,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    slots_response = client.get(
+        "/parking-slots",
+        headers=auth_headers,
+    )
+    assert slots_response.status_code == 200
+
+    matching_slot = next(
+        slot
+        for slot in slots_response.json()["slots"]
+        if slot["slot_id"] == slot_id
+    )
+    assert matching_slot["status"] == "OCCUPIED"
+
+    second_parking_response = client.post(
+        "/parking",
+        headers=auth_headers,
+        json={"license_plate": license_plate},
+    )
+    assert second_parking_response.status_code == 409
+    assert second_parking_response.json()["detail"] == "Vehicle is already parked."
