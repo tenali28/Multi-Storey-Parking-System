@@ -318,6 +318,8 @@ def park_vehicle(
 
     try:
 
+        connection.execute("BEGIN IMMEDIATE")
+
         vehicle = connection.execute(
             """
             SELECT
@@ -364,6 +366,12 @@ def park_vehicle(
             FROM slots
             WHERE slot_type = ?
               AND status = 'AVAILABLE'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM parking_sessions
+                  WHERE parking_sessions.slot_id = slots.slot_id
+                    AND parking_sessions.status = 'ACTIVE'
+              )
             ORDER BY floor_id, slot_id
             LIMIT 1
             """,
@@ -450,6 +458,8 @@ def checkout_vehicle(
 
     try:
 
+        connection.execute("BEGIN IMMEDIATE")
+
         parking_record = connection.execute(
             """
             SELECT
@@ -529,6 +539,12 @@ def checkout_vehicle(
             UPDATE slots
             SET status = 'AVAILABLE'
             WHERE slot_id = ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM parking_sessions
+                  WHERE parking_sessions.slot_id = slots.slot_id
+                    AND parking_sessions.status = 'ACTIVE'
+              )
             """,
             (parking_record["slot_id"],)
         )
