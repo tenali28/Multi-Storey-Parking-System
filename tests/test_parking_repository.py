@@ -104,6 +104,12 @@ def test_list_parking_slots_returns_empty_list_when_no_slots_exist(
             slot_type TEXT NOT NULL,
             status TEXT NOT NULL
         );
+
+        CREATE TABLE parking_sessions (
+            session_id INTEGER PRIMARY KEY,
+            slot_id INTEGER NOT NULL,
+            status TEXT NOT NULL
+        );
         """
     )
     connection.commit()
@@ -145,6 +151,7 @@ def test_list_parking_slots_closes_connection(repository_database):
 
     assert len(connections) == 1
     assert connections[0].closed is True
+
 
 def test_list_parking_slots_reports_active_session_as_occupied(
     repository_database,
