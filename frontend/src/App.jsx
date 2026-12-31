@@ -297,7 +297,12 @@ const handleUnauthorized = useCallback(() => {
   );
 
   useEffect(() => {
-    if (!isAuthenticated || isDemoMode) {
+    if (!isAuthenticated) {
+      return undefined;
+    }
+
+    if (isDemoMode) {
+      fetchDashboardData();
       return undefined;
     }
 
