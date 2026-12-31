@@ -69,6 +69,8 @@ def initialize_demo_database():
         """
     )
 
+    # Serialize first-time sample seeding across simultaneous public visitors.
+    connection.execute("BEGIN IMMEDIATE")
     slot_count = connection.execute(
         "SELECT COUNT(*) FROM slots"
     ).fetchone()[0]
